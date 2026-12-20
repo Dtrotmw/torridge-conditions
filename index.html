@@ -1,0 +1,348 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Torridge Estuary Conditions</title>
+<!--
+  Torridge Estuary Conditions - a public copy of the gig dashboard's Live card (2026-12-19).
+  Everything shown comes from files in data/, built by Home Assistant every 5 minutes and served from Cloudflare R2:
+    card.webp       the Live card picture (map, currents, chart) exactly as HA draws it
+    overlays.json   the live numbers drawn over the picture: each is the dashboard's OWN button-card program, run here
+                    against states.json (so the web page cannot drift from the dashboard); plus the tap areas
+    states.json     the published HA states those programs read, and when they were taken (built_utc)
+    popups.json     the pop-ups: HA-rendered text, graph data (drawn here as SVG), the Met Office forecast
+  The clock is the reader's own; everything else is as old as states.json says (banner if over 20 min).
+-->
+<style>
+  :root { --navy: #10204a; }
+  body { margin: 0; font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; background: #eef1f5; color: #111; }
+  header { max-width: 560px; margin: 0 auto; padding: 10px 12px 6px; }
+  h1 { font-size: 1.25rem; margin: 0; color: var(--navy); }
+  #age { font-size: .85rem; color: #555; margin-top: 2px; }
+  #stale { display: none; background: #c62828; color: #fff; font-weight: bold; padding: 6px 12px; max-width: 536px; margin: 0 auto 6px; border-radius: 6px; }
+  #wrap { max-width: 560px; margin: 0 auto; }
+  /* the card: same geometry as HA's picture-elements; 'cqw' units in the overlays are % of this width */
+  #card { position: relative; container-type: inline-size; line-height: 0; background: #fff; isolation: isolate; }  /* the overlays' z-index stays inside the card */
+  #card > img.pic { width: 100%; display: block; }
+  #card.old > img.pic { filter: grayscale(.8) opacity(.6); }
+  .el { position: absolute; transform: translate(-50%, -50%); line-height: normal; }
+  .tap { cursor: pointer; }
+  .tap:focus-visible { outline: 3px solid #1565c0; }
+  .ov .bc { display: grid; }
+  footer { max-width: 560px; margin: 10px auto 30px; padding: 0 12px; font-size: .8rem; color: #444; line-height: 1.4; }
+  footer b { color: #222; }
+  footer .small { font-size: .72rem; color: #666; }
+  .credit { font-size: .75rem; color: #555; border-top: 1px solid #ddd; padding-top: 6px; margin-top: 10px; }
+  /* pop-ups */
+  /* "Key to the map" (19 Dec 2026): the card's key, rebuilt phone-width in a pop-up (build_snapshot.phone_key) */
+  #keyrow { max-width: 560px; margin: 8px auto 0; padding: 0 12px; font-size: .8rem; color: #444; line-height: 1.4; display: flow-root; }
+  #keybtn { float: left; margin: 2px 10px 4px 0; }
+  #keybtn { font: inherit; font-size: .9rem; font-weight: 600; border: 1px solid var(--navy); color: var(--navy); background: #fff; padding: 5px 14px; border-radius: 6px; cursor: pointer; }
+  #pop .kbar { width: 100%; height: 26px; display: block; }
+  #pop .kticks { position: relative; height: 1.2em; font-size: .8rem; }
+  #pop .kticks span { position: absolute; transform: translateX(-50%); }
+  #pop .kcap { font-size: .85rem; color: #333; margin: 6px 0 2px; }
+  #pop .karrow { height: 22px; vertical-align: middle; }
+  #pop .ksw td { padding: 3px 8px 3px 0; vertical-align: middle; }
+  #pop .ksw img { height: 22px; display: block; }
+  #pop { display: none; position: fixed; inset: 0; background: rgba(0, 0, 0, .45); z-index: 1000; overflow-y: auto; }
+  #pop .box { background: #fff; max-width: 520px; margin: 4vh auto; border-radius: 10px; box-shadow: 0 6px 30px rgba(0,0,0,.3); }
+  #pop .head { display: flex; justify-content: space-between; align-items: center; padding: 12px 16px; border-bottom: 1px solid #ddd; position: sticky; top: 0; background: #fff; border-radius: 10px 10px 0 0; }
+  #pop .head h2 { font-size: 1.1rem; margin: 0; color: var(--navy); }
+  #pop button { font: inherit; font-weight: 600; border: 0; background: var(--navy); color: #fff; padding: 6px 16px; border-radius: 6px; cursor: pointer; }
+  #pop .body { padding: 6px 16px 16px; font-size: .95rem; line-height: 1.45; overflow-x: auto; }
+  #pop .body h3 { font-size: 1rem; margin: 14px 0 4px; }
+  #pop .body img { max-width: 100%; height: auto; }
+  #pop .body table { border-collapse: collapse; font-size: .9rem; }
+  #pop .body td, #pop .body th { padding: 2px 6px; vertical-align: top; }
+  /* graphs drawn here from HA's history (build_snapshot.graph); tap or drag across one to read its values */
+  #pop .graph { margin: 10px 0 14px; }
+  #pop .graph .gt { font-weight: 600; font-size: .9rem; color: var(--navy); margin-bottom: 2px; }
+  #pop .graph svg { width: 100%; height: auto; display: block; touch-action: pan-y; cursor: crosshair; }
+  #pop .graph .gl { display: flex; flex-wrap: wrap; gap: 2px 12px; font-size: .78rem; color: #333; margin-top: 2px; }
+  #pop .graph .gl span { white-space: nowrap; }
+  #pop .graph .gl svg { width: 22px; height: 8px; display: inline; vertical-align: middle; margin-right: 3px; cursor: default; }
+  #pop .graph .gv { font-size: .8rem; color: #222; background: #f3f5f9; border-radius: 4px; padding: 3px 6px; margin-top: 4px; min-height: 1.3em; }
+  #pop .fc table td { text-align: center; border-left: 1px solid #eee; font-size: .8rem; }
+  #pop .fcname { font-weight: 600; margin: 10px 0 4px; }
+  #err { display: none; max-width: 536px; margin: 6px auto; background: #fff3cd; padding: 6px 12px; font-size: .85rem; }
+</style>
+</head>
+<body>
+<header>
+  <h1>Torridge Estuary Conditions</h1>
+  <div id="age">Loading…</div>
+</header>
+<div id="stale"></div>
+<div id="wrap"><div id="card"><img class="pic" id="pic" alt="Map of the Taw-Torridge estuary at Appledore with tide, currents and wind"></div></div>
+<div id="keyrow"><button id="keybtn" type="button">Key to the map</button>
+  <b>Not for navigation.</b> A guide to conditions on the estuary, updated every few minutes. Always look at the
+  water and judge for yourself. <b>Tap the card</b> for details.</div>
+<div id="err"></div>
+<footer>
+  <p class="small">Run by a volunteer; not RNLI or club advice. <a href="#" id="aboutlink">About, sources &amp; credits</a>
+     &middot; Rowers icon by <a href="https://icons8.com">Icons8</a></p>
+</footer>
+<!-- the "About, sources & credits" pop-up (19 Dec 2026: most of the footer text moved here).
+     The Icons8 credit is in the footer only: their free licence asks for "at least one visible and clickable link" to icons8.com. -->
+<template id="sitecredits">
+  <p>An automated guide to conditions on the Taw&ndash;Torridge estuary for anyone using it, updated every few minutes
+     from Appledore. It is <b>not for navigation</b>: always look at the water and judge conditions for yourself.</p>
+  <p>Depths and current speeds are worked out for a Cornish pilot gig (draught about 0.3m); other small boats of
+     similar draught will find them similar.</p>
+  <p>Run by a volunteer in Appledore. Not issued by, or advice from, the RNLI or any club.</p>
+  <h3>Sources</h3>
+  <ul>
+    <li>Live water level: the National Oceanography Centre (NOC) GNSS reflectometry tide gauge at Appledore.</li>
+    <li>Tide times: Contains ADMIRALTY&reg; data: &copy; Crown copyright and database right.</li>
+    <li>Forecasts: Powered by Met Office data.</li>
+    <li>Rivers: this uses Environment Agency flood and river level data from the real-time data API (Beta).</li>
+    <li>Wave buoy: Regional Coastal Monitoring Programme (Channel Coastal Observatory).</li>
+    <li>Wind stations by kind permission of North Devon Yacht Club and Northam Council.</li>
+    <li>Ships: a local AIS receiver and aisstream.io.</li>
+    <li>Map of the bed: UKHO bathymetry, Environment Agency LiDAR, Channel Coastal Observatory, EMODnet Bathymetry
+        (CC BY 4.0) and the river pilots' soundings.</li>
+    <li>Currents are a model, calibrated with rowing tracks.</li>
+  </ul>
+  <h3>Privacy</h3>
+  <p>Pop-up opens are counted anonymously (GoatCounter); no cookies, no personal data.</p>
+</template>
+
+<div id="pop" role="dialog" aria-modal="true" aria-labelledby="poptitle">
+  <div class="box"><div class="head"><h2 id="poptitle"></h2><button id="done">Done</button></div><div class="body" id="popbody"></div></div>
+</div>
+
+<script>
+"use strict";
+const STALE_MIN = 20;          // banner and greyed card when the data is older than this
+const POLL_MS = 3 * 60e3;      // fetch new data every 3 min (HA pushes every 5 / 15 min)
+let D = null, OV = null, POP = null;
+
+/* ---------- small helpers ---------- */
+const $ = id => document.getElementById(id);
+const css = list => (list || []).map(o => Object.entries(o).map(([k, v]) => `${k}:${v}`).join(';')).join(';');
+const showErr = m => { $('err').style.display = 'block'; $('err').textContent += m + '  '; console.warn(m); };
+
+/* the reader's own clock stands in for HA's sensor.gig_card_clock ('13:36', day '19 Dec') */
+function clockState() {
+  const n = new Date();
+  return { state: n.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit', timeZone: 'Europe/London' }),
+           attributes: { day: n.toLocaleDateString('en-GB', { day: 'numeric', month: 'short', timeZone: 'Europe/London' }) } };
+}
+
+/* HA's conditional element: [{entity, state} | {entity, state_not}] */
+function condOk(cond, st) {
+  return !cond || cond.every(c => { const s = (st[c.entity] || {}).state;
+    return ('state_not' in c) ? s !== c.state_not : ('state' in c ? s === c.state : true); });
+}
+
+/* ---------- draw the card ---------- */
+function draw() {
+  if (!D || !OV) return;
+  const st = Object.assign({}, D.states, { 'sensor.gig_card_clock': clockState() });
+  const hass = { states: st };
+  const card = $('card');
+  card.querySelectorAll('.el').forEach(e => e.remove());
+
+  OV.overlays.forEach((o, i) => {
+    if (!condOk(o.cond, st)) return;
+    const el = document.createElement('div');
+    el.className = 'el ov';
+    el.style.cssText = Object.entries(o.style || {}).map(([k, v]) => `${k}:${v}`).join(';');
+    const bc = document.createElement('div');
+    bc.className = 'bc';
+    bc.style.cssText = css(o.styles.card);
+    try {
+      const entity = st[o.entity] || { state: 'unavailable', attributes: {} };
+      if (o.code) {
+        const f = document.createElement('div');
+        f.style.cssText = css((o.styles.custom_fields || {}).v);
+        f.innerHTML = new Function('states', 'entity', 'hass', 'variables', 'user', o.code)(st, entity, hass, {}, {});
+        bc.appendChild(f);
+      }
+      if (o.name) {
+        const n = document.createElement('div');
+        n.style.cssText = css(o.styles.name);
+        n.textContent = new Function('states', 'entity', 'hass', 'variables', 'user', o.name)(st, entity, hass, {}, {});
+        bc.appendChild(n);
+      }
+    } catch (e) { showErr(`overlay ${i} (${o.entity}): ${e.message}`); }
+    el.appendChild(bc);
+    el.dataset.ov = i;
+    el.style.zIndex = o.z;
+    card.appendChild(el);
+  });
+
+  OV.taps.forEach(t => {
+    if (t.popup === null) return;
+    let el;
+    if (t.is_overlay) {                       // a live-number overlay that is itself tappable (the tide gauge)
+      el = card.querySelector(`.el[data-ov="${t.overlay}"]`);
+      if (!el) return;
+      el.querySelector('.bc').style.pointerEvents = 'auto';
+    } else {
+      el = document.createElement('div');
+      el.className = 'el';
+      el.style.cssText = Object.entries(t.style || {}).map(([k, v]) => `${k}:${v}`).join(';');
+      el.style.opacity = 0;
+      el.style.zIndex = t.z;
+      card.appendChild(el);
+    }
+    el.classList.add('tap');
+    el.tabIndex = 0;
+    el.setAttribute('role', 'button');
+    el.setAttribute('aria-label', (POP[t.popup] || {}).title || t.name);
+    el.onclick = () => openPop(t.popup, t.name);
+    el.onkeydown = e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); openPop(t.popup, t.name); } };
+  });
+
+  /* data age */
+  const age = Math.round((Date.now() - Date.parse(D.built_utc)) / 60e3);
+  $('age').textContent = `Updated ${new Date(D.built_utc).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit', timeZone: 'Europe/London' })} (${age < 1 ? 'just now' : age + ' min ago'})`;
+  const old = age > STALE_MIN;
+  $('stale').style.display = old ? 'block' : 'none';
+  $('stale').textContent = old ? `Data is ${age} minutes old - the feed from Appledore has stopped. Do not rely on this page.` : '';
+  card.classList.toggle('old', old);
+}
+
+/* ---------- pop-ups ---------- */
+function openPop(i, name) {
+  const p = POP[i]; if (!p) return;
+  $('poptitle').textContent = p.title || (p.blocks.find(b => b.title) || {}).title || '';
+  $('popbody').innerHTML = p.blocks.map((b, k) => b.kind === 'graph' ? `<div class="graph" id="g${k}"></div>`
+      : b.kind === 'img' ? `<p><img src="${b.src}?v=${encodeURIComponent(D.built_utc)}" alt="graph"></p>`
+      : (b.title && b.title !== $('poptitle').textContent ? `<h3>${b.title}</h3>` : '') + b.html).join('');
+  $('pop').style.display = 'block';
+  p.blocks.forEach((b, k) => { if (b.kind === 'graph') drawGraph($('g' + k), b.g); });
+  $('done').focus();
+  /* GoatCounter tap count (no cookies, no personal data); only if the counter script is on the page */
+  if (window.goatcounter && window.goatcounter.count)
+    window.goatcounter.count({ path: 'tap/' + name, title: p.title || name, event: true });
+}
+/* ---------- graphs ----------
+   Draws one of HA's plotly-graph cards from the numbers build_snapshot.graph() sends: g.t0 (window start, ms UTC),
+   g.span (window, minutes), g.now (minutes into the window), g.traces [{name, color, width, dash, step, axis,
+   pts [[minute, value], ...]}], g.events (projected HW/LW: {t, y, kind}), g.axes {y, y2: {range, tozero, title}}.
+   Times on the axis are UK local. Tapping or dragging across the graph reads every line's value at that time. */
+const UKT = new Intl.DateTimeFormat('en-GB', { timeZone: 'Europe/London', hour: '2-digit', minute: '2-digit' });
+const UKD = new Intl.DateTimeFormat('en-GB', { timeZone: 'Europe/London', weekday: 'short', day: 'numeric' });
+const UKH = new Intl.DateTimeFormat('en-GB', { timeZone: 'Europe/London', hour: 'numeric', hourCycle: 'h23' });
+const DASHES = { dot: '1.5 3', dash: '6 4', dashdot: '6 3 1.5 3', longdash: '10 4' };
+function niceTicks(lo, hi, n) {                       // ~n round-numbered ticks (1, 2, 2.5, 5 x 10^k) covering lo..hi
+  const raw = (hi - lo) / n, mag = Math.pow(10, Math.floor(Math.log10(raw)));
+  const step = [1, 2, 2.5, 5, 10].map(m => m * mag).find(s => s >= raw);
+  const out = []; for (let v = Math.ceil(lo / step) * step; v <= hi + step * 1e-6; v += step) out.push(+v.toFixed(6));
+  return out;
+}
+function valueAt(tr, t) {                             // a line's value at minute t: stepped lines hold, others interpolate
+  const p = tr.pts; if (!p.length || t < p[0][0] || t > p[p.length - 1][0]) return null;
+  let i = 0; while (i < p.length - 1 && p[i + 1][0] <= t) i++;
+  if (tr.step || i === p.length - 1) return p[i][1];
+  const a = p[i], b = p[i + 1]; return a[1] + (b[1] - a[1]) * (t - a[0]) / (b[0] - a[0] || 1);
+}
+function drawGraph(el, g) {
+  const W = 340, H = 190, has2 = g.traces.some(t => t.axis === 'y2');
+  const L = 34, R = has2 ? 34 : 10, T = 8, B = 22, pw = W - L - R, ph = H - T - B;
+  const X = m => L + pw * m / g.span;
+  const scale = ax => {                               // the HA card's range if it set one, else the data's (+6%)
+    const a = g.axes[ax] || {}; let lo, hi;
+    if (a.range) [lo, hi] = a.range;
+    else {
+      const v = g.traces.filter(t => t.axis === ax).flatMap(t => t.pts.map(p => p[1]))
+        .concat(ax === 'y' ? g.events.map(e => e.y) : []);
+      if (!v.length) return null;
+      lo = Math.min(...v); hi = Math.max(...v); if (a.tozero) lo = Math.min(0, lo);
+      const pad = (hi - lo || 1) * 0.06; hi += pad; if (!a.tozero || lo < 0) lo -= pad;
+    }
+    return { lo, hi, Y: v => T + ph * (1 - (v - lo) / (hi - lo)), ticks: niceTicks(lo, hi, 4), title: a.title };
+  };
+  const S = { y: scale('y'), y2: has2 ? scale('y2') : null };
+  let svg = `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="${g.title || 'graph'}: tap to read values" font-family="system-ui, sans-serif">`;
+  svg += `<defs><clipPath id="c${el.id}"><rect x="${L}" y="${T}" width="${pw}" height="${ph}"/></clipPath></defs>`;
+  for (const [ax, sc] of Object.entries(S)) {         // horizontal grid + value labels (left axis y, right axis y2)
+    if (!sc) continue;
+    for (const v of sc.ticks) {
+      const y = sc.Y(v).toFixed(1);
+      if (ax === 'y') svg += `<line x1="${L}" x2="${L + pw}" y1="${y}" y2="${y}" stroke="#e4e6eb" stroke-width="0.6"/>`;
+      svg += `<text x="${ax === 'y' ? L - 3 : L + pw + 3}" y="${y}" font-size="8.5" fill="#555" dominant-baseline="middle" text-anchor="${ax === 'y' ? 'end' : 'start'}">${+v.toFixed(2)}</text>`;
+    }
+    if (sc.title) svg += `<text transform="translate(${ax === 'y' ? 8 : W - 4},${T + ph / 2}) rotate(-90)" font-size="8.5" fill="#555" text-anchor="middle">${sc.title}</text>`;
+  }
+  const stepH = [1, 2, 3, 6, 12, 24].find(h => g.span / 60 / h <= 7);   // hour ticks, the day's name at midnight
+  for (let m = Math.ceil(g.t0 / 60000 / 5) * 5 - g.t0 / 60000; m <= g.span; m += 5) {
+    const d = new Date(g.t0 + m * 60000); if (d.getUTCMinutes() !== 0) continue;
+    const hr = +UKH.format(d); if (hr % stepH) continue;
+    const x = X(m).toFixed(1);
+    svg += `<line x1="${x}" x2="${x}" y1="${T}" y2="${T + ph}" stroke="#e4e6eb" stroke-width="0.6"/>`;
+    svg += `<text x="${x}" y="${T + ph + 11}" font-size="8.5" fill="${hr === 0 ? '#222' : '#555'}" text-anchor="middle">${hr === 0 ? UKD.format(d) : UKT.format(d)}</text>`;
+  }
+  svg += `<rect x="${L}" y="${T}" width="${pw}" height="${ph}" fill="none" stroke="#c9ccd3" stroke-width="0.6"/>`;
+  if (g.now < g.span) svg += `<line x1="${X(g.now)}" x2="${X(g.now)}" y1="${T}" y2="${T + ph}" stroke="#888" stroke-width="0.8" stroke-dasharray="3 3"/><text x="${X(g.now) + 2}" y="${T + ph - 3}" font-size="8" fill="#666">now</text>`;
+  svg += `<g clip-path="url(#c${el.id})">`;
+  for (const tr of g.traces) {
+    const sc = S[tr.axis] || S.y; if (!sc || !tr.pts.length) continue;
+    let d = '';
+    tr.pts.forEach(([m, v], i) => {
+      const x = X(m).toFixed(1), y = sc.Y(v).toFixed(1);
+      d += i === 0 ? `M${x},${y}` : tr.step ? `H${x}V${y}` : `L${x},${y}`;
+    });
+    svg += `<path d="${d}" fill="none" stroke="${tr.color}" stroke-width="${(tr.width || 1.5) * 0.8}" stroke-linejoin="round" stroke-dasharray="${DASHES[tr.dash] || ''}"/>`;
+  }
+  svg += `</g>`;
+  for (const e of g.events) {                         // projected high and low waters, labelled as on the HA card
+    const x = X(e.t), y = S.y.Y(e.y), d = new Date(g.t0 + e.t * 60000);
+    svg += `<circle cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="2.5" fill="#000"/><text x="${x.toFixed(1)}" y="${(e.kind === 'H' ? y - 5 : y + 11).toFixed(1)}" font-size="8" text-anchor="${x > L + pw - 25 ? 'end' : x < L + 25 ? 'start' : 'middle'}" fill="#000">${UKT.format(d)} ${e.y.toFixed(1)}m</text>`;
+  }
+  svg += `<line class="cur" x1="0" x2="0" y1="${T}" y2="${T + ph}" stroke="#10204a" stroke-width="0.8" visibility="hidden"/></svg>`;
+  const key = g.traces.map(t => `<span><svg viewBox="0 0 22 8"><line x1="1" x2="21" y1="4" y2="4" stroke="${t.color}" stroke-width="2" stroke-dasharray="${DASHES[t.dash] || ''}"/></svg>${t.name}</span>`).join('');
+  el.innerHTML = (g.title ? `<div class="gt">${g.title}</div>` : '') + svg + `<div class="gl">${key}</div><div class="gv" aria-live="polite"></div>`;
+  const box = el.querySelector('svg'), cur = el.querySelector('.cur'), out = el.querySelector('.gv');
+  const fmt = v => v === null ? '-' : Math.abs(v) >= 100 ? v.toFixed(0) : Math.abs(v) >= 10 ? v.toFixed(1) : v.toFixed(2);
+  const read = m => {                                 // every line's value at minute m, in words under the graph
+    m = Math.max(0, Math.min(g.span, m));
+    cur.setAttribute('x1', X(m)); cur.setAttribute('x2', X(m)); cur.setAttribute('visibility', 'visible');
+    const d = new Date(g.t0 + m * 60000);
+    out.textContent = `${UKD.format(d)} ${UKT.format(d)}${m > g.now + 1 ? ' (forecast)' : ''}: ` +
+      g.traces.map(t => `${t.name} ${fmt(valueAt(t, m))}`).join(' · ');
+  };
+  const at = ev => { const r = box.getBoundingClientRect(); read(((ev.clientX - r.left) * W / r.width - L) / pw * g.span); };
+  box.addEventListener('pointerdown', at);
+  box.addEventListener('pointermove', e => { if (e.buttons || e.pointerType === 'mouse') at(e); });
+  read(Math.min(g.now, g.span));                      // start by showing the values now
+}
+/* the page's own "About, sources & credits" pop-up, from the <template> under the footer */
+$('aboutlink').onclick = e => {
+  e.preventDefault();
+  POP = POP || {};                          /* data may not have loaded yet */
+  POP.site = { title: 'About, sources & credits', blocks: [{ kind: 'md', html: $('sitecredits').innerHTML }] };
+  openPop('site', 'site-credits');
+};
+$('keybtn').onclick = () => openPop('key', 'key');
+function closePop() { $('pop').style.display = 'none'; }
+$('done').onclick = closePop;
+$('pop').onclick = e => { if (e.target === $('pop')) closePop(); };
+document.addEventListener('keydown', e => { if (e.key === 'Escape') closePop(); });
+
+/* ---------- data ---------- */
+// Where the data comes from: the R2 bucket, except on this PC (localhost), where the prototype's own data/ folder is
+// used unless the address ends ?src=r2 (to test the bucket from here).
+const R2 = 'https://pub-251d9496a6414edf8b480c03de50b65c.r2.dev/';
+const BASE = (location.hostname === 'localhost' && !/[?&]src=r2/.test(location.search)) ? '' : R2;
+async function load() {
+  try {
+    // The data lives in the page's Cloudflare R2 bucket (HA uploads it every 5 min); the page itself on GitHub Pages.
+    // The files name their pictures as data/... ; those names are pointed at the bucket here.
+    const get = f => fetch(BASE + 'data/' + f, { cache: 'no-store' }).then(r => { if (!r.ok) throw new Error(f + ' ' + r.status); return r.text(); })
+      .then(t => JSON.parse(t.replace(/(["'(])data\/(local|graphs|key)\//g, `$1${BASE}data/$2/`)));
+    [D, OV, POP] = await Promise.all([get('states.json'), get('overlays.json'), get('popups.json')]);
+    $('pic').src = BASE + 'data/' + (D.card || 'card.webp') + '?v=' + encodeURIComponent(D.built_utc);
+    draw();
+  } catch (e) { showErr('Could not load the data: ' + e.message); }
+}
+load();
+setInterval(load, POLL_MS);
+setInterval(draw, 60e3);       // the clock and the age line
+</script>
+</body>
+</html>
