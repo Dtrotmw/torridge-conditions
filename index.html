@@ -116,7 +116,6 @@
 <script>
 "use strict";
 const STALE_MIN = 20;          // banner and greyed card when the data is older than this
-const POLL_MS = 3 * 60e3;      // fetch new data every 3 min (HA pushes every 5 / 15 min)
 let D = null, OV = null, POP = null;
 
 /* ---------- small helpers ---------- */
@@ -341,7 +340,12 @@ async function load() {
   } catch (e) { showErr('Could not load the data: ' + e.message); }
 }
 load();
-setInterval(load, POLL_MS);
+// fetch again 20 s after each 5-minute mark (HA builds at :00, :05, ... and uploads within ~5 s; David 20 Dec 2026)
+function nextFetch() {
+  const ms = 5 * 60e3, wait = ms - (Date.now() % ms) + 20e3;
+  setTimeout(() => { load(); nextFetch(); }, wait);
+}
+nextFetch();
 setInterval(draw, 60e3);       // the clock and the age line
 </script>
 <!-- GoatCounter (site AdoreEst, 20 Dec 2026): counts page visits, and each pop-up opened as an event 'tap/<name>'
